@@ -1,0 +1,45 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for formally proved `linfa-kernel` Gaussian RBF baseline (`linfa_base`)
+//! and AVX2+FMA `f64x4` (`linfa_opt`) kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn linfa_rattle_gaussian_rbf_row_base(
+    dist: &[f64],
+    inv_neg_eps: f64,
+    out: &mut [f64],
+)
+    requires { length dist.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    linfa_base::gaussian_rbf_row_base(dist, inv_neg_eps, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn linfa_rattle_gaussian_rbf_row_opt(
+    dist: &[f64],
+    inv_neg_eps: f64,
+    out: &mut [f64],
+)
+    requires { length dist.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    linfa_opt::gaussian_rbf_row_opt(dist, inv_neg_eps, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn linfa_rattle_gaussian_exp_batch_base(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    linfa_base::gaussian_exp_batch_base(x, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn linfa_rattle_gaussian_exp_batch_opt(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    linfa_opt::gaussian_exp_batch_opt(x, out);
+}

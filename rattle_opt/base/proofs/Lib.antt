@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+use Rattle.linfa_base.crate.needs
+from Rattle.linfa_base.specs use exp64_spec, gaussian_rbf_scaled
+from RattleIeee.Float use Float, canonical_nan, canonicalize, fin, inf, nan
+from native.List use elements, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-set, lengths, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, lengths)
+
+linfa_exp64_spec_canon : (x : Float) → exp64_spec (canonicalize x) ≡ exp64_spec x
+linfa_exp64_spec_canon (nan _ _ _) = refl
+linfa_exp64_spec_canon (inf _) = refl
+linfa_exp64_spec_canon (fin _ _ _) = refl
+
+pub gaussian_rbf_row_base-scal-preserved {𝓁} : needs.gaussian_rbf_row_base-scal-preserved-goal {𝓁}
+gaussian_rbf_row_base-scal-preserved known =
+    ( omega
+    , omega only (known.scal.invariant.1, length-set known.scal.out known.scal.i known.exp_f64_scalar-out.result)
+    , λ k lt.
+        let c : (k < known.scal.i) ⊎ (known.scal.i ≤ k) = omega in
+        elim c [
+          | inl hlt ↦
+              ap canonicalize (get_or-set-ne known.scal.out known.scal.i k known.exp_f64_scalar-out.result canonical_nan (omega only hlt))
+              ∙ known.scal.invariant.2 k hlt
+          | inr hge ↦
+              let heq : k ≡ known.scal.i = omega only (lt, hge, known.i.is) in
+              ap (λ j. clane_f64 (set known.scal.out known.scal.i known.exp_f64_scalar-out.result) j) heq
+              ∙ ap canonicalize (get_or-set_same known.scal.out known.scal.i known.exp_f64_scalar-out.result canonical_nan omega)
+              ∙ known.exp_f64_scalar-out.ensures.value
+              ∙ sym (linfa_exp64_spec_canon known.mul64.result)
+              ∙ ap exp64_spec known.mul64.ensures.value
+              ∙ ap (λ d. gaussian_rbf_scaled d known.args.inv_neg_eps) (grind_qf only (known.element-dist.is, get_elem?-eq-get_or known.args.dist.now canonical_nan {n = known.scal.i} omega))
+              ∙ ap (λ j. gaussian_rbf_scaled (lane_f64 known.args.dist.now j) known.args.inv_neg_eps) (sym heq)
+        ] )

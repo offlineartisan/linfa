@@ -1,0 +1,157 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `dsp_core` duplicates)
+//! AVX2+FMA `f64x4` batch Gaussian RBF kernel for `linfa-kernel`, proved 0-ULP
+//! lane-for-lane equivalent to `linfa_base::gaussian_rbf_row_base`.
+//!
+//! Reuses `@rattle_dsp_proofs//math_f64::{exp_f64_batch_floor, exp_core_single_f64x4, exp_f64_scalar}`
+//! and `@rattle_dsp_proofs//dsp_core::{load_f64x4, store_f64x4, mul64}`.
+
+use core::simd::prelude::*;
+
+use dsp_core::{load_f64x4, mul64, store_f64x4};
+use math_f64::{exp_core_single_f64x4, exp_f64_batch_floor, exp_f64_scalar};
+
+ghost { from RattleIeee.Bits use to_bits };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from native.List use get_or };
+
+#[inline(always)]
+fn rbf_f64x4_to_u64x4(v: f64x4) -> u64x4
+    ensures {
+        (l : ℕ) → l < 4 → get_or result l 0 ≡ to_bits binary64 (specs.lane_f64 v l)
+    }
+{
+    let a = v.to_array();
+    u64x4::from_array([
+        a[0].to_bits(), a[1].to_bits(), a[2].to_bits(), a[3].to_bits(),
+    ])
+}
+
+#[cold]
+#[inline(never)]
+fn gaussian_rbf_slow_at(dist: &[f64], inv_neg_eps: f64, out: &mut [f64], start: usize, count: usize)
+    requires { length dist.now ≡ length out.old }
+    requires { start + count ≤ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (l : ℕ) → l < count →
+            specs.clane_f64 out.new (start + l)
+            ≡ specs.gaussian_rbf_scaled (specs.lane_f64 dist.now (start + l)) inv_neg_eps
+    }
+    ensures before { (k : ℕ) → k < start → specs.lane_f64 out.new k ≡ specs.lane_f64 out.old k }
+{
+    let mut j: usize = 0;
+    'slow: while j < count {
+        out[start + j] = exp_f64_scalar(mul64(dist[start + j], inv_neg_eps));
+        j += 1;
+    }
+}
+
+#[inline(always)]
+fn gaussian_rbf_block8_at(dist: &[f64], inv_neg_eps: f64, out: &mut [f64], idx: usize)
+    requires { length dist.now ≡ length out.old }
+    requires { idx + 8 ≤ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (l : ℕ) → l < 8 →
+            specs.clane_f64 out.new (idx + l)
+            ≡ specs.gaussian_rbf_scaled (specs.lane_f64 dist.now (idx + l)) inv_neg_eps
+    }
+    ensures before { (k : ℕ) → k < idx → specs.lane_f64 out.new k ≡ specs.lane_f64 out.old k }
+{
+    let s_v = f64x4::splat(inv_neg_eps);
+    let x0 = load_f64x4(dist, idx) * s_v;
+    let x1 = load_f64x4(dist, idx + 4) * s_v;
+    let abs_m = u64x4::splat(0x7fff_ffff_ffff_ffffu64);
+    let lim = i64x4::splat(0x4085_e000_0000_0000_i64);
+    let m0 = (rbf_f64x4_to_u64x4(x0) & abs_m).cast_signed();
+    let m1 = (rbf_f64x4_to_u64x4(x1) & abs_m).cast_signed();
+    if m0.simd_max(m1).simd_le(lim).all() {
+        store_f64x4(out, idx, exp_core_single_f64x4(x0));
+        store_f64x4(out, idx + 4, exp_core_single_f64x4(x1));
+    } else {
+        gaussian_rbf_slow_at(dist, inv_neg_eps, out, idx, 8);
+    }
+}
+
+/// Fused AVX2+FMA `f64x4` Gaussian RBF row evaluation:
+/// `out[i] = exp64_spec(dist[i] * inv_neg_eps)` (8-wide main loop + scalar tail).
+/// Proved 0-ULP identical to `linfa_base::gaussian_rbf_row_base`.
+pub fn gaussian_rbf_row_opt(dist: &[f64], inv_neg_eps: f64, out: &mut [f64])
+    requires { length dist.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length dist.now →
+            specs.clane_f64 out.new k
+            ≡ specs.gaussian_rbf_scaled (specs.lane_f64 dist.now k) inv_neg_eps
+    }
+{
+    let n = dist.len();
+    let mut i: usize = 0;
+    'vec8: while n - i >= 8 {
+        gaussian_rbf_block8_at(dist, inv_neg_eps, out, i);
+        i += 8;
+    }
+    'tail: while i < n {
+        out[i] = exp_f64_scalar(mul64(dist[i], inv_neg_eps));
+        i += 1;
+    }
+}
+
+/// Silicon-floor batch `exp(x)` delegating directly to `@rattle_dsp_proofs//math_f64::exp_f64_batch_floor`.
+/// Proved 0-ULP identical to `linfa_base::gaussian_exp_batch_base`.
+pub fn gaussian_exp_batch_opt(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length x.now →
+            specs.clane_f64 out.new k ≡ specs.exp64_spec (specs.lane_f64 x.now k)
+    }
+{
+    exp_f64_batch_floor(x, out);
+}
+
+#[test]
+fn test_gaussian_rbf_row_opt_matches_base()
+    panics_only_if { ⊤ }
+{
+    let dist = [
+        0.0_f64, 0.25, 1.0, 4.0, 16.0, 100.0, 700.0, 1000.0,
+        0.123456789, 3.141592653589793,
+    ];
+    let mut out_base = [0.0_f64; 10];
+    let mut out_opt = [0.0_f64; 10];
+    linfa_base::gaussian_rbf_row_base(&dist, -0.5, &mut out_base);
+    gaussian_rbf_row_opt(&dist, -0.5, &mut out_opt);
+    assert_eq!(out_base[0].to_bits(), out_opt[0].to_bits());
+    assert_eq!(out_base[1].to_bits(), out_opt[1].to_bits());
+    assert_eq!(out_base[2].to_bits(), out_opt[2].to_bits());
+    assert_eq!(out_base[3].to_bits(), out_opt[3].to_bits());
+    assert_eq!(out_base[4].to_bits(), out_opt[4].to_bits());
+    assert_eq!(out_base[5].to_bits(), out_opt[5].to_bits());
+    assert_eq!(out_base[6].to_bits(), out_opt[6].to_bits());
+    assert_eq!(out_base[7].to_bits(), out_opt[7].to_bits());
+    assert_eq!(out_base[8].to_bits(), out_opt[8].to_bits());
+    assert_eq!(out_base[9].to_bits(), out_opt[9].to_bits());
+
+    let x = [
+        0.0_f64, -0.5, -1.0, -5.0, -50.0, -700.0, -745.0, -1000.0,
+        1.0, 800.0,
+    ];
+    let mut eb = [0.0_f64; 10];
+    let mut eo = [0.0_f64; 10];
+    linfa_base::gaussian_exp_batch_base(&x, &mut eb);
+    gaussian_exp_batch_opt(&x, &mut eo);
+    assert_eq!(eb[0].to_bits(), eo[0].to_bits());
+    assert_eq!(eb[1].to_bits(), eo[1].to_bits());
+    assert_eq!(eb[2].to_bits(), eo[2].to_bits());
+    assert_eq!(eb[3].to_bits(), eo[3].to_bits());
+    assert_eq!(eb[4].to_bits(), eo[4].to_bits());
+    assert_eq!(eb[5].to_bits(), eo[5].to_bits());
+    assert_eq!(eb[6].to_bits(), eo[6].to_bits());
+    assert_eq!(eb[7].to_bits(), eo[7].to_bits());
+    assert_eq!(eb[8].to_bits(), eo[8].to_bits());
+    assert_eq!(eb[9].to_bits(), eo[9].to_bits());
+}

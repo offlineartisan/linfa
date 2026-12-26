@@ -1,0 +1,54 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms) scalar baseline for
+//! `linfa-kernel` dense Gaussian RBF row evaluation, reusing
+//! `@rattle_dsp_proofs//dsp_core` and `@rattle_dsp_proofs//math_f64`.
+
+use dsp_core::mul64;
+use math_f64::{exp_f64_batch_scalar, exp_f64_scalar};
+
+/// Scalar Gaussian RBF row evaluation: `out[i] = exp64_spec(dist[i] * inv_neg_eps)`.
+pub fn gaussian_rbf_row_base(dist: &[f64], inv_neg_eps: f64, out: &mut [f64])
+    requires { length dist.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length dist.now →
+            specs.clane_f64 out.new k
+            ≡ specs.gaussian_rbf_scaled (specs.lane_f64 dist.now k) inv_neg_eps
+    }
+{
+    let n = dist.len();
+    let mut i: usize = 0;
+    'scal: while i < n {
+        out[i] = exp_f64_scalar(mul64(dist[i], inv_neg_eps));
+        i += 1;
+    }
+}
+
+/// Scalar batch `exp(x)` delegating directly to `@rattle_dsp_proofs//math_f64`.
+pub fn gaussian_exp_batch_base(x: &[f64], out: &mut [f64])
+    requires { length x.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length x.now →
+            specs.clane_f64 out.new k ≡ specs.exp64_spec (specs.lane_f64 x.now k)
+    }
+{
+    exp_f64_batch_scalar(x, out);
+}
+
+#[test]
+fn test_gaussian_rbf_row_base()
+    panics_only_if { ⊤ }
+{
+    let dist = [0.0_f64, 0.5, 1.0, 4.0, 20.0, 1000.0];
+    let mut out = [0.0_f64; 6];
+    gaussian_rbf_row_base(&dist, -1.0, &mut out);
+    assert_eq!(out[0], 1.0);
+    assert!(out[1] > 0.6065 && out[1] < 0.6066);
+    assert!(out[2] > 0.3678 && out[2] < 0.3679);
+    assert!(out[3] > 0.0183 && out[3] < 0.0184);
+    assert!(out[4] > 0.0 && out[4] < 1e-8);
+    assert_eq!(out[5], 0.0);
+}

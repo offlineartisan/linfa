@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.linfa_opt.crate.given use gaussian_rbf_row_opt-given, gaussian_rbf_slow_at-given
+from Rattle.linfa_opt.specs use clane_f64, gaussian_rbf_scaled, lane_f64
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub gaussian_rbf_slow_at {𝓁} : gaussian_rbf_slow_at-given {𝓁, _}
+gaussian_rbf_slow_at = record {
+  slow = λ now.
+      (now.j ≤ now.args.count)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.args.start → lane_f64 now.out.old k ≡ lane_f64 now.args.out.old k)
+      × ((l : ℕ) → l < now.j →
+          clane_f64 now.out.old (now.args.start + l)
+          ≡ gaussian_rbf_scaled (lane_f64 now.dist.now (now.args.start + l)) now.args.inv_neg_eps);
+  slow-measure = λ now. now.args.count - now.j;
+}
+
+abbrev pub gaussian_rbf_row_opt {𝓁} : gaussian_rbf_row_opt-given {𝓁, _}
+gaussian_rbf_row_opt = record {
+  vec8 = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.out.old k ≡ gaussian_rbf_scaled (lane_f64 now.dist.now k) now.args.inv_neg_eps);
+  vec8-measure = λ now. now.n - now.i;
+  tail = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.out.old k ≡ gaussian_rbf_scaled (lane_f64 now.dist.now k) now.args.inv_neg_eps);
+  tail-measure = λ now. now.n - now.i;
+}

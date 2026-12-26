@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.linfa_base.crate.given use gaussian_rbf_row_base-given
+from Rattle.linfa_base.specs use clane_f64, gaussian_rbf_scaled, lane_f64
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub gaussian_rbf_row_base {𝓁} : gaussian_rbf_row_base-given {𝓁, _}
+gaussian_rbf_row_base = record {
+  scal = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.out.old k ≡ gaussian_rbf_scaled (lane_f64 now.dist.now k) now.args.inv_neg_eps);
+  scal-measure = λ now. now.n - now.i;
+}

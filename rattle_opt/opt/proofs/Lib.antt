@@ -1,0 +1,217 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, lanes
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.core.specs.Numbers.Simd use all, bools
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, lane_z
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use
+    get_or_replicate, simd_z_op, splat_lane_eq, u_bin_lane, u_splat_lane
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use simd_mul64
+use Rattle.linfa_opt.crate.needs
+from Rattle.linfa_opt.specs use FloorExp64Fast, exp64_spec, gaussian_rbf_scaled
+from RattleIeee.Bits use to_bits
+from RattleIeee.Float use Float, binary64, canonical_nan, canonicalize, fin, inf, nan
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, pos, ℤ
+from RattleIntegers.Proofs.Integer use integers
+from RattleSep.Proofs.Ieee.Bits use to_bits-lt
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    elements, get_elem?-eq-get_or, get_or, get_or-map, get_or-set-ne, get_or-set_same, length, length-set,
+    length-zip_with, lengths, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, lanes, elements, lengths)
+
+linfa_exp_canon : (x : Float) → exp64_spec (canonicalize x) ≡ exp64_spec x
+linfa_exp_canon (nan _ _ _) = refl
+linfa_exp_canon (inf _) = refl
+linfa_exp_canon (fin _ _ _) = refl
+
+linfa_all_true : (bs : List Bool) (l : ℕ) → all bs ≡ true → l < length bs → get_or bs l false ≡ true
+linfa_all_true [] _ _ lt = absurd (omega only lt)
+linfa_all_true (true ∷ _) zero _ _ = refl
+linfa_all_true (false ∷ _) zero h _ = absurd (cc only h)
+linfa_all_true (true ∷ rest) (suc l) h lt = linfa_all_true rest l h (omega only lt)
+linfa_all_true (false ∷ _) (suc _) h _ = absurd (cc only h)
+
+linfa_def_irrel :
+    {A : Type 0} (xs : List A) (i : ℕ) (d1 d2 : A) → i < length xs → get_or xs i d1 ≡ get_or xs i d2
+linfa_def_irrel [] _ _ _ lt = absurd (omega only lt)
+linfa_def_irrel (_ ∷ _) zero _ _ _ = refl
+linfa_def_irrel (_ ∷ xs) (suc i) d1 d2 lt = linfa_def_irrel xs i d1 d2 (omega only lt)
+
+linfa_u64_to_z :
+    (f : ℕ → ℤ) (a : List ℕ) (r : List ℤ) (l : ℕ)
+    → r ≡ map f a → l < length a → lane_z r l ≡ f (get_or a l 0)
+linfa_u64_to_z f a r l eq lt =
+    ap (λ xs. get_or xs l (pos 0)) eq
+    ∙ sym (linfa_def_irrel (map f a) l (f 0) (pos 0) (omega only (lt, lengths)))
+    ∙ get_or-map a 0 l f
+
+linfa_max_le_l : {a b c : ℤ} → leb_ℤ (cond (ltb_ℤ a b) b a) c ≡ true → leb_ℤ a c ≡ true
+linfa_max_le_l {a} {b} {c} h = grind only (integers, h)
+
+linfa_max_le_r : {a b c : ℤ} → leb_ℤ (cond (ltb_ℤ a b) b a) c ≡ true → leb_ℤ b c ≡ true
+linfa_max_le_r {a} {b} {c} h = grind only (integers, h)
+
+linfa_fast_abs :
+    (b : ℕ) → b < 2 ^ 64
+    → leb_ℤ (signed 64 (bit_and b 0x7fffffffffffffff)) (pos 0x4085e00000000000) ≡ true
+    → bit_and b 0x7fffffffffffffff ≤ 0x4085e00000000000
+linfa_fast_abs b hlt hle =
+    let hm : bit_and b 0x7fffffffffffffff < 2 ^ 63 =
+      subst (λ u. u < 2 ^ 63) (sym (bit_and-two-pow-sub-one 63 b)) omega in
+    grind only (integers, hm, hle)
+
+linfa_block8_m_le :
+    (m0 m1 mx lim cmp : List ℤ) (l : ℕ)
+    → l < 4 → length m0 ≡ 4 → length m1 ≡ 4
+    → mx ≡ zip_with (λ a b. cond (ltb_ℤ a b) b a) m0 m1
+    → lim ≡ replicate 4 (pos 0x4085e00000000000)
+    → bools cmp ≡ zip_with leb_ℤ mx lim
+    → all (bools cmp) ≡ true
+    → (leb_ℤ (lane_z m0 l) (pos 0x4085e00000000000) ≡ true)
+      × (leb_ℤ (lane_z m1 l) (pos 0x4085e00000000000) ≡ true)
+linfa_block8_m_le m0 m1 mx lim cmp l lt l0 l1 hmx hlim hcmp hall =
+    let lmx : length mx ≡ 4 = ap length hmx ∙ omega only (length-zip_with _ m0 m1, l0, l1) in
+    let llim : length lim ≡ 4 = omega only (ap length hlim, lengths) in
+    let lcmp : l < length (bools cmp) = omega only (ap length hcmp, length-zip_with _ mx lim, lmx, llim, lt) in
+    let ht = linfa_all_true (bools cmp) l hall lcmp in
+    let hcb = ap (λ xs. get_or xs l false) hcmp ∙ get_or-zip_with leb_ℤ mx lim l (pos 0) (pos 0) false omega omega in
+    let hl = ap (λ ys. get_or ys l (pos 0)) hlim ∙ get_or_replicate 4 (pos 0x4085e00000000000) (pos 0) l lt in
+    let hmx_le : leb_ℤ (lane_z mx l) (pos 0x4085e00000000000) ≡ true = grind_qf only (ht, hcb, hl) in
+    let hmx_e = simd_z_op (λ a b. cond (ltb_ℤ a b) b a) m0 m1 mx l hmx omega omega in
+    ( linfa_max_le_l {a = lane_z m0 l} {b = lane_z m1 l} {c = pos 0x4085e00000000000}
+        (subst (λ z. leb_ℤ z (pos 0x4085e00000000000) ≡ true) hmx_e hmx_le)
+    , linfa_max_le_r {a = lane_z m0 l} {b = lane_z m1 l} {c = pos 0x4085e00000000000}
+        (subst (λ z. leb_ℤ z (pos 0x4085e00000000000) ≡ true) hmx_e hmx_le) )
+
+pub gaussian_rbf_slow_at-slow-preserved {𝓁} : needs.gaussian_rbf_slow_at-slow-preserved-goal {𝓁}
+gaussian_rbf_slow_at-slow-preserved known =
+    ( omega
+    , omega only (known.slow.invariant.1, length-set known.slow.out (known.args.start + known.slow.j) known.exp_f64_scalar-out.result)
+    , λ k lt.
+        get_or-set-ne known.slow.out (known.args.start + known.slow.j) k known.exp_f64_scalar-out.result canonical_nan (omega only lt)
+        ∙ known.slow.invariant.2 k lt
+    , λ l lt.
+        let c : (l < known.slow.j) ⊎ (known.slow.j ≤ l) = omega in
+        elim c [
+          | inl hlt ↦
+              ap canonicalize (get_or-set-ne known.slow.out (known.args.start + known.slow.j) (known.args.start + l) known.exp_f64_scalar-out.result canonical_nan (omega only hlt))
+              ∙ known.slow.invariant.3 l hlt
+          | inr hge ↦
+              let heq : known.args.start + l ≡ known.args.start + known.slow.j = omega only (lt, hge, known.j.is) in
+              ap (λ idx. clane_f64 (set known.slow.out (known.args.start + known.slow.j) known.exp_f64_scalar-out.result) idx) heq
+              ∙ ap canonicalize (get_or-set_same known.slow.out (known.args.start + known.slow.j) known.exp_f64_scalar-out.result canonical_nan omega)
+              ∙ known.exp_f64_scalar-out.ensures.value
+              ∙ sym (linfa_exp_canon known.mul64.result)
+              ∙ ap exp64_spec known.mul64.ensures.value
+              ∙ ap (λ d. gaussian_rbf_scaled d known.args.inv_neg_eps) (grind_qf only (known.element-dist.is, get_elem?-eq-get_or known.args.dist.now canonical_nan {n = known.args.start + known.slow.j} omega))
+              ∙ ap (λ idx. gaussian_rbf_scaled (lane_f64 known.args.dist.now idx) known.args.inv_neg_eps) (sym heq)
+        ] )
+
+pub gaussian_rbf_block8_at-exp_core_single_f64x4-requires {𝓁} : needs.gaussian_rbf_block8_at-exp_core_single_f64x4-requires-goal {𝓁}
+gaussian_rbf_block8_at-exp_core_single_f64x4-requires known l lt =
+    let hle0 = (linfa_block8_m_le known.cast_signed-m0.result known.cast_signed-m1.result known.simd_max.result
+        known.splat-lim.result known.simd_le.result l lt omega omega known.simd_max.ensures.value
+        known.splat-lim.ensures.value known.simd_le.ensures.value (sym known.all.ensures.value ∙ known.if-all.is)).0 in
+    let hm = u_splat_lane 4 0x7fffffffffffffff l known.splat-abs_m.result known.splat-abs_m.ensures.value lt in
+    let hand = u_bin_lane bit_and known.rbf_f64x4_to_u64x4.result known.splat-abs_m.result known.bitand.result l known.bitand.ensures.value omega omega in
+    let hm0 = linfa_u64_to_z (signed 64) known.bitand.result known.cast_signed-m0.result l known.cast_signed-m0.ensures.lanes omega in
+    let hu = known.rbf_f64x4_to_u64x4.ensures.value l lt in
+    let hfit : T (fits binary64 (lane_f64 known.mul-x0.result l)) =
+      subst (λ v. T (fits binary64 v)) (linfa_def_irrel known.mul-x0.result l _ canonical_nan omega) (known.mul-x0.range-lanes l lt).0 in
+    linfa_fast_abs _ (to_bits-lt binary64 _ hfit) (grind_qf only (hle0, hm0, hand, hu, hm))
+
+pub gaussian_rbf_block8_at-exp_core_single_f64x4-then-all-requires {𝓁} : needs.gaussian_rbf_block8_at-exp_core_single_f64x4-then-all-requires-goal {𝓁}
+gaussian_rbf_block8_at-exp_core_single_f64x4-then-all-requires known l lt =
+    let hle1 = (linfa_block8_m_le known.cast_signed-m0.result known.cast_signed-m1.result known.simd_max.result
+        known.splat-lim.result known.simd_le.result l lt omega omega known.simd_max.ensures.value
+        known.splat-lim.ensures.value known.simd_le.ensures.value (sym known.all.ensures.value ∙ known.if-all.is)).1 in
+    let hm = u_splat_lane 4 0x7fffffffffffffff l known.splat-abs_m.result known.splat-abs_m.ensures.value lt in
+    let hand = u_bin_lane bit_and known.rbf_f64x4_to_u64x4-2.result known.splat-abs_m.result known.bitand-2.result l known.bitand-2.ensures.value omega omega in
+    let hm1 = linfa_u64_to_z (signed 64) known.bitand-2.result known.cast_signed-m1.result l known.cast_signed-m1.ensures.lanes omega in
+    let hu = known.rbf_f64x4_to_u64x4-2.ensures.value l lt in
+    let hfit : T (fits binary64 (lane_f64 known.mul-x1.result l)) =
+      subst (λ v. T (fits binary64 v)) (linfa_def_irrel known.mul-x1.result l _ canonical_nan omega) (known.mul-x1.range-lanes l lt).0 in
+    linfa_fast_abs _ (to_bits-lt binary64 _ hfit) (grind_qf only (hle1, hm1, hand, hu, hm))
+
+pub gaussian_rbf_block8_at-returns-clause-inside {𝓁} : needs.gaussian_rbf_block8_at-returns-clause-inside-goal {𝓁}
+gaussian_rbf_block8_at-returns-clause-inside known l lt =
+    ap (λ xs. clane_f64 xs (known.args.idx + l)) known.end-out
+    ∙ elim known.if-all.branch [
+        | inr w ↦ ap (λ xs. clane_f64 xs (known.args.idx + l)) w.out-is ∙ w.gaussian_rbf_slow_at.ensures.inside l lt
+        | inl w ↦
+            let c : (l < 4) ⊎ (4 ≤ l) = omega in
+            ap (λ xs. clane_f64 xs (known.args.idx + l)) w.out-is
+            ∙ elim c [
+                | inl hl ↦
+                    ap canonicalize (w.store_f64x4-then-all.ensures.before (known.args.idx + l) (omega only hl))
+                    ∙ ap canonicalize (w.store_f64x4.ensures.inside l hl)
+                    ∙ w.exp_core_single_f64x4.ensures.value l hl
+                    ∙ sym (linfa_exp_canon (lane_f64 known.mul-x0.result l))
+                    ∙ ap exp64_spec (simd_mul64 known.load_f64x4.result known.splat-s_v.result known.mul-x0.result l known.mul-x0.ensures.value omega omega)
+                    ∙ ap (λ a. exp64_spec (RattleIeee.Arithmetic.mul binary64 a (lane_f64 known.splat-s_v.result l))) (known.load_f64x4.ensures.value l hl)
+                    ∙ ap (λ b. exp64_spec (RattleIeee.Arithmetic.mul binary64 (lane_f64 known.args.dist.now (known.args.idx + l)) b)) (splat_lane_eq 4 known.args.inv_neg_eps known.splat-s_v.result l known.splat-s_v.ensures.value hl)
+                | inr hge ↦
+                    let j : ℕ = l - 4 in
+                    let hj : j < 4 = omega only (lt, hge) in
+                    let heq : known.args.idx + l ≡ known.args.idx + 4 + j = omega only hge in
+                    ap (λ idx. clane_f64 w.borrow-store_f64x4-then-all.new idx) heq
+                    ∙ ap canonicalize (w.store_f64x4-then-all.ensures.inside j hj)
+                    ∙ w.exp_core_single_f64x4-then-all.ensures.value j hj
+                    ∙ sym (linfa_exp_canon (lane_f64 known.mul-x1.result j))
+                    ∙ ap exp64_spec (simd_mul64 known.load_f64x4-2.result known.splat-s_v.result known.mul-x1.result j known.mul-x1.ensures.value omega omega)
+                    ∙ ap (λ a. exp64_spec (RattleIeee.Arithmetic.mul binary64 a (lane_f64 known.splat-s_v.result j))) (known.load_f64x4-2.ensures.value j hj)
+                    ∙ ap (λ b. exp64_spec (RattleIeee.Arithmetic.mul binary64 (lane_f64 known.args.dist.now (known.args.idx + 4 + j)) b)) (splat_lane_eq 4 known.args.inv_neg_eps known.splat-s_v.result j known.splat-s_v.ensures.value hj)
+                    ∙ ap (λ idx. gaussian_rbf_scaled (lane_f64 known.args.dist.now idx) known.args.inv_neg_eps) (sym heq)
+              ]
+      ]
+
+pub gaussian_rbf_row_opt-vec8-preserved {𝓁} : needs.gaussian_rbf_row_opt-vec8-preserved-goal {𝓁}
+gaussian_rbf_row_opt-vec8-preserved known =
+    ( omega
+    , omega
+    , λ k lt.
+        let c : (k < known.vec8.i) ⊎ (known.vec8.i ≤ k) = omega in
+        elim c [
+          | inl hlt ↦
+              ap canonicalize (known.gaussian_rbf_block8_at.ensures.before k hlt)
+              ∙ known.vec8.invariant.2 k hlt
+          | inr hge ↦
+              let l : ℕ = k - known.vec8.i in
+              let heq : k ≡ known.vec8.i + l = omega only hge in
+              ap (λ idx. clane_f64 known.borrow-gaussian_rbf_block8_at.new idx) heq
+              ∙ known.gaussian_rbf_block8_at.ensures.inside l (omega only (lt, hge, known.i.is))
+              ∙ ap (λ idx. gaussian_rbf_scaled (lane_f64 known.args.dist.now idx) known.args.inv_neg_eps) (sym heq)
+        ] )
+
+pub gaussian_rbf_row_opt-tail-preserved {𝓁} : needs.gaussian_rbf_row_opt-tail-preserved-goal {𝓁}
+gaussian_rbf_row_opt-tail-preserved known =
+    ( omega
+    , omega only (known.tail.invariant.1, length-set known.tail.out known.tail.i known.exp_f64_scalar-out.result)
+    , λ k lt.
+        let c : (k < known.tail.i) ⊎ (known.tail.i ≤ k) = omega in
+        elim c [
+          | inl hlt ↦
+              ap canonicalize (get_or-set-ne known.tail.out known.tail.i k known.exp_f64_scalar-out.result canonical_nan (omega only hlt))
+              ∙ known.tail.invariant.2 k hlt
+          | inr hge ↦
+              let heq : k ≡ known.tail.i = omega only (lt, hge, known.i.is) in
+              ap (λ j. clane_f64 (set known.tail.out known.tail.i known.exp_f64_scalar-out.result) j) heq
+              ∙ ap canonicalize (get_or-set_same known.tail.out known.tail.i known.exp_f64_scalar-out.result canonical_nan omega)
+              ∙ known.exp_f64_scalar-out.ensures.value
+              ∙ sym (linfa_exp_canon known.mul64.result)
+              ∙ ap exp64_spec known.mul64.ensures.value
+              ∙ ap (λ d. gaussian_rbf_scaled d known.args.inv_neg_eps) (grind_qf only (known.element-dist.is, get_elem?-eq-get_or known.args.dist.now canonical_nan {n = known.tail.i} omega))
+              ∙ ap (λ j. gaussian_rbf_scaled (lane_f64 known.args.dist.now j) known.args.inv_neg_eps) (sym heq)
+        ] )

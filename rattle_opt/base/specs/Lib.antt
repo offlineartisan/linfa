@@ -1,0 +1,11 @@
+-- Regime B / C specification for linfa-kernel dense Gaussian RBF row kernel.
+-- Reuses `@rattle_dsp_proofs//dsp_core` and `@rattle_dsp_proofs//math_f64`.
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64
+pub from Rattle.math_f64.specs use exp64_spec
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Float use Float, binary64
+
+-- Single-element Gaussian RBF kernel given squared distance `d` and hoisted `inv_neg_eps = -1.0 / eps`.
+abbrev pub gaussian_rbf_scaled : Float → Float → Float
+gaussian_rbf_scaled d inv_neg_eps = exp64_spec (mul binary64 d inv_neg_eps)

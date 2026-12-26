@@ -1,0 +1,5 @@
+-- Re-exports `linfa_base` and `math_f64` specifications with zero duplication.
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, lane_z
+pub from Rattle.linfa_base.specs use exp64_spec, gaussian_rbf_scaled
+pub from Rattle.math_f64.specs use FloorExp64Fast
