@@ -4,17 +4,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RO="$ROOT/rattle_opt"
 DISK_CACHE="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
-DUP_SCAN="/home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py"
+DUP_SCAN="${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py"
 
 echo "=== 1. Rattle formal proofs & tests (dsp_core, math_f64, base, opt) ==="
 cd "$RO"
-bazel test --nocache_test_results --disk_cache="$DISK_CACHE" \
+bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --nocache_test_results --disk_cache="$DISK_CACHE" \
     @rattle_dsp_proofs//dsp_core:dsp_core_test \
     @rattle_dsp_proofs//math_f64:math_f64_test \
     //base/... //opt/...
 
 echo "=== 2. Build proved bridge & shared library ==="
-bazel build --disk_cache="$DISK_CACHE" //:linfa_bridge //:liblinfa_rattle.so
+bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$DISK_CACHE" //:linfa_bridge //:liblinfa_rattle.so
 mkdir -p "$RO/build"
 cp -f "$RO/bazel-bin/liblinfa_rattle.so" "$RO/build/"
 chmod 755 "$RO/build/liblinfa_rattle.so"

@@ -2,7 +2,7 @@
 
 ## 1. Session & Upstream Rules Record
 
-- **Repo:** `rust-ml/linfa` (`/home/offlineartisan/code/rattle-scratchpad/linfa`)
+- **Repo:** `rust-ml/linfa` (`<repo>`)
 - **Base commit:** `cb72789159eb1954ca8e715e80ef1e4de46f41d3` (`upstream/master`)
 - **Topic branch:** `perf/linfa-kernel-gaussian-exp` (`12b62cf`, 1 commit, `algorithms/linfa-kernel/src/lib.rs` only, zero `rattle_opt/` files)
 - **License (root & target files):** `MIT OR Apache-2.0` (permissive; `copyleft_flag: false`; `rattle-opt` stays local per implementer invariant)
